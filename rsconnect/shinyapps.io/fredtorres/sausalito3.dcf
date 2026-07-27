@@ -1,0 +1,12 @@
+name: sausalito3
+title: sausalito3
+username: fredtorres
+account: fredtorres
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 17586245
+bundleId: 12328934
+url: https://fredtorres.shinyapps.io/sausalito3/
+version: 1
+asMultiple: FALSE
+asStatic: FALSE
