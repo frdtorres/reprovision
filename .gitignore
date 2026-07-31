@@ -1,0 +1,9 @@
+# macOS
+.DS_Store
+
+# R
+.RData
+.Rhistory
+.Rproj.user/
+.Rapp.history
+tempCodeRunnerFile.R
