@@ -3,7 +3,7 @@
 # Reglas "hard" detienen el pipeline; las "soft" solo advierten.
 # ============================================================
 
-validar_salidas <- function(out, src, fecha_ref, fin_datos) {
+validar_salidas <- function(out, src, fecha_ref, fin_datos, cfg) {
   problemas <- character()
   avisos    <- character()
   hard <- function(cond, msg) if (!isTRUE(cond)) problemas <<- c(problemas, msg)
@@ -12,10 +12,12 @@ validar_salidas <- function(out, src, fecha_ref, fin_datos) {
   v <- out$vacas; k <- out$kpis; r <- out$recria; m <- out$metricas
 
   # -- Estructura mínima
-  hard(nrow(v) >= 100 && nrow(v) <= 600,
-       sprintf("vacas_maestro: %d filas (esperado 100–600)", nrow(v)))
+  hard(nrow(v) >= cfg$rango_vacas[1] && nrow(v) <= cfg$rango_vacas[2],
+       sprintf("vacas_maestro: %d filas (esperado %d–%d)", nrow(v),
+               cfg$rango_vacas[1], cfg$rango_vacas[2]))
   hard(!any(duplicated(v$vaca_id)), "vacas_maestro: IDs duplicados")
-  hard(nrow(r) >= 50, sprintf("recria_maestro: %d filas (esperado ≥ 50)", nrow(r)))
+  hard(nrow(r) >= cfg$min_recria,
+       sprintf("recria_maestro: %d filas (esperado ≥ %d)", nrow(r), cfg$min_recria))
   hard(all(c("ORDEÑO", "SECA") %in% v$categoria_principal),
        "vacas_maestro: faltan categorías ORDEÑO/SECA")
 

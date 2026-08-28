@@ -9,15 +9,36 @@ suppressPackageStartupMessages({
 log_info <- function(fmt, ...) cat(sprintf(paste0("  ", fmt, "\n"), ...))
 log_step <- function(fmt, ...) cat(sprintf(paste0("== ", fmt, "\n"), ...))
 
-# Localiza un archivo de la carpeta de datos por patrón (tolerante a renombres)
-find_file <- function(dir, patron, requerido = FALSE, alias = "") {
-  hits <- list.files(dir, pattern = patron, full.names = TRUE, ignore.case = TRUE)
+# Normaliza un nombre de archivo para el emparejamiento: mayúsculas, sin
+# acentos y sin extensión, de modo que un solo patrón sirva para cualquier
+# establo y mes ("VACAS SECAS - Sausalito Julio 2026", "VACAS SECAS - LA
+# ESTRELLA -").
+norm_name <- function(x) {
+  x <- sub("\\.xlsx?$", "", basename(x), ignore.case = TRUE)
+  # macOS entrega los nombres en forma descompuesta (NFD): la "Ñ" llega como
+  # N + tilde combinante. Se quitan las marcas combinantes y luego se mapean
+  # los caracteres precompuestos, de modo que el patrón funcione en cualquier
+  # sistema de archivos.
+  x <- gsub("[̀-ͯ]", "", x, perl = TRUE)
+  x <- chartr("ÁÀÄÂÉÈËÊÍÌÏÎÓÒÖÔÚÙÜÛÑÇáàäâéèëêíìïîóòöôúùüûñç",
+              "AAAAEEEEIIIIOOOOUUUUNCaaaaeeeeiiiioooouuuunc", x)
+  toupper(x)
+}
+
+# Localiza los archivos de la carpeta de datos que coinciden con un patrón.
+# Devuelve una ruta (o NA); con multiple = TRUE devuelve todas las coincidencias.
+find_file <- function(dir, patron, requerido = FALSE, alias = "", multiple = FALSE) {
+  todos <- list.files(dir, pattern = "\\.xlsx?$", full.names = TRUE)
+  todos <- todos[!startsWith(basename(todos), "~$")]   # temporales de Excel
+  hits  <- todos[grepl(patron, norm_name(todos))]
   if (!length(hits)) {
     msg <- sprintf("Archivo no encontrado (%s): patrón '%s' en %s", alias, patron, dir)
     if (requerido) stop(msg, call. = FALSE)
     warning(msg, call. = FALSE)
-    return(NA_character_)
+    return(if (multiple) character(0) else NA_character_)
   }
+  hits <- sort(hits)
+  if (multiple) return(hits)
   if (length(hits) > 1)
     warning(sprintf("Varios archivos coinciden con '%s'; se usa: %s",
                     patron, basename(hits[1])), call. = FALSE)

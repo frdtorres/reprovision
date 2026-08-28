@@ -1,5 +1,5 @@
 # ============================================================
-# app.R  –  Establo Sausalito Analytics  v3.1
+# app.R  –  Reprovisión · Tablero de establo lechero  v6
 # Tabs: Resumen Productivo | Resumen Reproductivo | Analítica | Tablas
 # ============================================================
 suppressPackageStartupMessages({
@@ -37,16 +37,43 @@ PAL6    <- c(BLUE, GREEN, AMBER, RED, PURPLE, GRAY)
 # Tablas normalizadas generadas por pipeline/run.R desde la carpeta Datos
 NORM_DIR <- Sys.getenv("REPRO_NORM_DIR", unset = file.path("Output", "normalized"))
 
-# Periodo del tablero: mes de los datos según meta.csv del pipeline
-PERIODO_LABEL <- local({
+# ── Identidad del establo y periodo ───────────────────────────
+# Todo sale de meta.csv (lo escribe el pipeline desde el maestro): el
+# tablero no tiene ningún establo escrito a mano.
+.META <- local({
   p <- file.path(NORM_DIR, "meta.csv")
-  fb <- "Junio 2026"
-  if (!file.exists(p)) return(fb)
-  m <- tryCatch(suppressWarnings(read.csv(p, stringsAsFactors = FALSE)),
+  if (!file.exists(p)) return(NULL)
+  m <- tryCatch(suppressWarnings(read.csv(p, stringsAsFactors = FALSE,
+                                          fileEncoding = "UTF-8")),
                 error = function(e) NULL)
-  if (is.null(m) || !all(c("clave", "valor") %in% names(m))) return(fb)
-  fd <- suppressWarnings(as.Date(m$valor[m$clave == "fin_datos"][1]))
-  if (is.na(fd)) return(fb)
+  if (is.null(m) || !all(c("clave", "valor") %in% names(m))) return(NULL)
+  setNames(as.character(m$valor), m$clave)
+})
+.mv <- function(clave, fb) {
+  v <- if (is.null(.META)) NA_character_ else .META[[clave]]
+  if (is.null(v) || is.na(v) || !nzchar(v)) fb else v
+}
+
+FARM_NAME  <- .mv("establo", "ESTABLO")
+FARM_LOC   <- .mv("localidad", "")
+CUENCA_LBL <- .mv("cuenca_label", "Cuenca Lechera SOPL")
+
+# Nombre corto para los espacios estrechos (badge lateral, avatar): los
+# nombres del servicio suelen ser "LA ESTRELLA DE DON MANUEL" y solo las
+# primeras palabras identifican al establo.
+FARM_SHORT <- local({
+  ov <- Sys.getenv("REPRO_ESTABLO_CORTO", unset = "")
+  if (nzchar(ov)) return(toupper(ov))
+  w <- strsplit(trimws(FARM_NAME), "\\s+")[[1]]
+  toupper(if (nchar(FARM_NAME) <= 16 || length(w) <= 2) FARM_NAME
+          else paste(w[1:2], collapse = " "))
+})
+FARM_INI <- toupper(substr(gsub("^(LA|EL|LOS|LAS) +", "", FARM_SHORT), 1, 2))
+
+# Periodo del tablero: mes de los datos según meta.csv
+PERIODO_LABEL <- local({
+  fd <- suppressWarnings(as.Date(.mv("fin_datos", NA_character_)))
+  if (is.na(fd)) return("Periodo no disponible")
   meses <- c("Enero","Febrero","Marzo","Abril","Mayo","Junio",
              "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre")
   paste(meses[as.integer(format(fd, "%m"))], format(fd, "%Y"))
@@ -127,7 +154,7 @@ bdg <- function(cls) {
 }
 
 # ════════════════════════════════════════════════════════════
-# DATOS HISTÓRICOS – ESTABLO SAUSALITO (hardcoded)
+# DATOS HISTÓRICOS DEL ESTABLO (respaldo; se sobrescribe con el pipeline)
 # Fuentes Jun-26: Informe Mensual al Ganadero N° 0248-2026 (anclas Jun-25,
 # May-26, Jun-26), Estadísticas de Producción DairyPlan (series mensuales
 # B, C, D, N) e histórico del informe (L, M). A = L × D.
@@ -485,7 +512,7 @@ kpi_icono <- function(icono) {
 kpi_card <- function(titulo, valor, icono, theme = "primary",
                      contexto = NULL, sparkline = NULL, delta = NULL) {
   est <- estado_de(theme)
-  # Los valores de texto largo (p. ej. "SAUSALITO") usan tipografía menor
+  # Los valores de texto largo (p. ej. el nombre del establo) usan tipografía menor
   es_texto <- is.character(valor) && grepl("[A-Za-zÁÉÍÓÚñ]", valor) && nchar(valor) > 6
   tags$div(
     class = paste0("kpi tono-", tono_de(theme)),
@@ -717,7 +744,7 @@ UI_SIDEBAR <- tags$aside(
   tags$div(class = "side-farm",
     svg_establo_circulo(),
     tags$div(class = "side-farm-txt",
-      tags$span(class = "side-farm-name", "SAUSALITO"),
+      tags$span(class = "side-farm-name", FARM_SHORT),
       tags$span(class = "side-status",
                 tags$span(class = "dot-live"), "En línea"))),
 
@@ -732,7 +759,7 @@ UI_SIDEBAR <- tags$aside(
 
   tags$div(class = "side-foot",
     svg_campo_sidebar(),
-    tags$p(class = "side-foot-txt", paste("Establo Sausalito ·", PERIODO_LABEL)))
+    tags$p(class = "side-foot-txt", paste0("Establo ", FARM_SHORT, " · ", PERIODO_LABEL)))
 )
 
 # ── Encabezado contextual (bienvenida + periodo) ───────────────
@@ -762,9 +789,9 @@ UI_TOPBAR <- tags$header(
                bs_icon("bell"), uiOutput("badge_alertas", inline = TRUE)),
 
       tags$div(class = "user",
-        tags$span(class = "user-av", "SA"),
+        tags$span(class = "user-av", FARM_INI),
         tags$span(class = "user-box",
-          tags$span(class = "user-name", "Sausalito"),
+          tags$span(class = "user-name", FARM_SHORT),
           tags$span(class = "user-rol", "Productor")))))
 )
 
@@ -801,7 +828,7 @@ TAB_INICIO <- tagList(
 )
 
 TAB_PRODUCTIVO <- tagList(
-  sec_hdr("Indicadores productivos", paste(PERIODO_LABEL, "· Establo Sausalito")),
+  sec_hdr("Indicadores productivos", paste0(PERIODO_LABEL, " · Establo ", FARM_SHORT)),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_home"), uiOutput("vb_vacas"), uiOutput("vb_recria"),
     uiOutput("vb_del"),  uiOutput("vb_lact"),  uiOutput("vb_prod")),
@@ -834,7 +861,7 @@ TAB_CALIDAD <- tagList(
 )
 
 TAB_REPRODUCTIVO <- tagList(
-  sec_hdr("Indicadores reproductivos", paste(PERIODO_LABEL, "· Establo Sausalito")),
+  sec_hdr("Indicadores reproductivos", paste0(PERIODO_LABEL, " · Establo ", FARM_SHORT)),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_pg"), uiOutput("vb_celo"), uiOutput("vb_tc"),
     uiOutput("vb_tp"), uiOutput("vb_metritis")),
@@ -861,7 +888,7 @@ TAB_REPRODUCTIVO <- tagList(
 )
 
 TAB_MENSUAL <- tagList(
-  sec_hdr("Histórico mensual — Establo Sausalito",
+  sec_hdr(paste("Histórico mensual — Establo", FARM_SHORT),
           paste0("Evolución de ", HIST_SAUS$Mes[1], " a ",
                  HIST_SAUS$Mes[nrow(HIST_SAUS)])),
   # Filtros de período (se conservan operativos, sin ocupar la pantalla)
@@ -888,7 +915,7 @@ TAB_MENSUAL <- tagList(
 )
 
 TAB_COMPARATIVO <- tagList(
-  sec_hdr("Comparativo con la cuenca", paste(PERIODO_LABEL, "· Cuenca Lechera Lima Norte")),
+  sec_hdr("Comparativo con la cuenca", paste(PERIODO_LABEL, "·", CUENCA_LBL)),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_comp_establo"), uiOutput("vb_comp_prom"),
     uiOutput("vb_comp_prod"),    uiOutput("vb_comp_305")),
@@ -897,23 +924,23 @@ TAB_COMPARATIVO <- tagList(
           "Por grupo de indicador"),
   panel(class = "panel-graf", plotOutput("g_comp_dots", height = "340px")),
 
-  sec_hdr("Tabla detallada — Sausalito vs. cuenca"),
+  sec_hdr(paste("Tabla detallada —", FARM_SHORT, "vs. cuenca")),
   panel(class  = "panel-tabla",
-        titulo = paste("Comparativo", COMP_PERIODO, "· Cuenca Lechera Lima Norte"),
+        titulo = paste("Comparativo", COMP_PERIODO, "·", CUENCA_LBL),
         icono  = "table",
         DT::DTOutput("tbl_comp"))
 )
 
 # ── Ensamblado ────────────────────────────────────────────────
 ui <- page(
-  title = "Reprovisión · Establo Sausalito",
+  title = paste("Reprovisión · Establo", FARM_SHORT),
   theme = TEMA,
   lang  = "es",
 
   tags$head(
     tags$meta(name = "viewport",
               content = "width=device-width, initial-scale=1, viewport-fit=cover"),
-    tags$link(rel = "stylesheet", href = "sausalito.css"),
+    tags$link(rel = "stylesheet", href = "reprovision.css"),
     tags$script(HTML(JS_NAV))
   ),
 
@@ -972,8 +999,8 @@ server <- function(input, output, session) {
   })
 
   output$vb_home <- renderUI({
-    vb("Establo", "SAUSALITO", "iconos/establo.png", "primary",
-       contexto = "Cuenca Lima Norte")
+    vb("Establo", FARM_SHORT, "iconos/establo.png", "primary",
+       contexto = CUENCA_LBL)
   })
 
   output$vb_recria <- renderUI({
@@ -2250,8 +2277,18 @@ server <- function(input, output, session) {
   }, striped=TRUE, hover=TRUE, width="100%", rownames=FALSE,
      na="—", digits=1, table.attr='class="table table-sm tbl-din"')
 
-  # ── Gráficos históricos Sausalito ────────────────────────
+  # ── Gráficos históricos del establo ──────────────────────
   .mes_fac <- factor(.meses, levels=.meses)
+
+  # No todos los establos publican la serie mensual completa: algunos
+  # indicadores solo existen en los meses con informe. La nota evita leer
+  # un gráfico con huecos como si fuera una caída del indicador.
+  cap_cobertura <- function(...) {
+    y <- c(...)
+    n <- sum(!is.na(y)); m <- length(.meses)
+    if (n >= m) NULL
+    else sprintf("Serie disponible en %d de %d meses (solo meses con informe)", n, m)
+  }
 
   output$g_hist_prod <- renderPlot({
     df <- data.frame(x=.mes_fac, y=HIST_SAUS[["A. Prod. total (kg/día)"]])
@@ -2261,7 +2298,7 @@ server <- function(input, output, session) {
       geom_point(color=BLUE, size=2.8) +
       geom_text(aes(label=format(round(y), big.mark=".", decimal.mark=",")),
                 vjust=-0.8, size=2.6, fontface="bold", color=INK2) +
-      labs(x=NULL, y="kg/día") +
+      labs(x=NULL, y="kg/día", caption=cap_cobertura(df$y)) +
       scale_y_continuous(expand=expansion(mult=c(0,.18)),
                          labels=scales::label_number(big.mark=".", decimal.mark=",")) +
       gg_base() + theme(axis.text.x=element_text(angle=35,hjust=1,size=8))
@@ -2278,7 +2315,7 @@ server <- function(input, output, session) {
       geom_hline(yintercept=28, color=AMBER, linetype="dashed", linewidth=.7) +
       annotate("text", x=1, y=28.6, label="Meta 28 kg", size=2.5, color=AMBER, hjust=0) +
       scale_color_manual(values=c(BLUE, GREEN)) +
-      labs(x=NULL, y="kg/v/d") +
+      labs(x=NULL, y="kg/v/d", caption=cap_cobertura(df$y)) +
       scale_y_continuous(expand=expansion(mult=c(0.05,.18))) +
       gg_base() + theme(axis.text.x=element_text(angle=35,hjust=1,size=8))
   }, res=110, bg="white")
@@ -2292,7 +2329,7 @@ server <- function(input, output, session) {
     ggplot(df, aes(x, y, color=cat, group=cat)) +
       geom_line(linewidth=1.1) + geom_point(size=2.3) +
       scale_color_manual(values=c(NAVY, BLUE, GRAY)) +
-      labs(x=NULL, y="Nº vacas") +
+      labs(x=NULL, y="Nº vacas", caption=cap_cobertura(df$y)) +
       scale_y_continuous(expand=expansion(mult=c(0.05,.18))) +
       gg_base() + theme(axis.text.x=element_text(angle=35,hjust=1,size=8))
   }, res=110, bg="white")
@@ -2307,12 +2344,12 @@ server <- function(input, output, session) {
       geom_hline(yintercept=120, color=RED,   linetype="dashed", linewidth=.7) +
       annotate("text", x=1, y=152, label="Meta 150d", size=2.4, color=GREEN, hjust=0) +
       annotate("text", x=1, y=118, label="Min 120d",  size=2.4, color=RED,   hjust=0) +
-      labs(x=NULL, y="días") +
+      labs(x=NULL, y="días", caption=cap_cobertura(df$y)) +
       scale_y_continuous(expand=expansion(mult=c(0.08,.18))) +
       gg_base() + theme(axis.text.x=element_text(angle=35,hjust=1,size=8))
   }, res=110, bg="white")
 
-  # ── Tabla histórica Sausalito ─────────────────────────────
+  # ── Tabla histórica del establo ───────────────────────────
   output$tbl_hist <- DT::renderDT({
     DT::datatable(
       HIST_SAUS,
@@ -2350,7 +2387,7 @@ server <- function(input, output, session) {
     if (!length(v)) NA_real_ else v[1]
   }
 
-  output$vb_comp_establo <- renderUI({ vb("Establo", "SAUSALITO", "iconos/establo.png", "primary", contexto="Cuenca Lima Norte") })
+  output$vb_comp_establo <- renderUI({ vb("Establo", FARM_SHORT, "iconos/establo.png", "primary", contexto=CUENCA_LBL) })
   output$vb_comp_prom    <- renderUI({ vb("Promedio general", fmt(comp_val("Prom. gral. (kg/v/d)"), 1), "iconos/ordenio.png", "success", contexto="kg/vaca/día") })
   output$vb_comp_prod    <- renderUI({ vb("Promedio producción", fmt(comp_val("Prom. prod. (kg/v/d)"), 1), "iconos/producionpromedio.png", "success", contexto="kg/vaca/día") })
   output$vb_comp_305     <- renderUI({ vb("Producción campaña 305 d", fmt(comp_val("Prod. 305d (kg/v)"), 0), "iconos/del.png", "primary", contexto="kg/vaca") })
@@ -2364,12 +2401,12 @@ server <- function(input, output, session) {
       geom_text(aes(label=sprintf("%+.1f%%", delta),
                     y=delta_adj + sign(delta_adj)*2.5),
                 hjust=.5, size=3.2, fontface="bold", color="#374151") +
-      annotate("text", x=.6, y=2, label="▲ Sausalito mejor", size=2.8, color=GREEN, hjust=0) +
+      annotate("text", x=.6, y=2, label="▲ Establo mejor", size=2.8, color=GREEN, hjust=0) +
       annotate("text", x=.6, y=-2, label="▼ Cuenca mejor",   size=2.8, color=RED,   hjust=0) +
       scale_fill_identity() +
       coord_flip() +
       labs(x=NULL, y="% diferencia vs cuenca  (ajustado por dirección óptima del indicador)",
-           caption=paste0(COMP_PERIODO, " · Cuenca Lechera Lima Norte")) +
+           caption=paste(COMP_PERIODO, "·", CUENCA_LBL)) +
       scale_y_continuous(labels=\(x) paste0(x,"%")) +
       gg_base() + theme(panel.grid.major.y=element_blank(),
                         panel.grid.major.x=element_line(color="#E2E8F0", linewidth=.35))
@@ -2387,7 +2424,7 @@ server <- function(input, output, session) {
       scale_color_identity() +
       scale_x_continuous(labels=\(x) paste0(x,"%"), limits=c(55,175)) +
       facet_wrap(~grupo, scales="free_y", ncol=2) +
-      labs(x="% respecto al promedio cuenca  (◆ naranja = cuenca  ·  punto = Sausalito)", y=NULL) +
+      labs(x="% respecto al promedio cuenca  (◆ naranja = cuenca  ·  punto = establo)", y=NULL) +
       gg_base() + theme(panel.grid.major.y=element_blank(),
                         panel.grid.major.x=element_line(color="#E2E8F0", linewidth=.35),
                         strip.text=element_text(face="bold", size=9, color=NAVY))
@@ -2396,7 +2433,7 @@ server <- function(input, output, session) {
   output$tbl_comp <- DT::renderDT({
     df <- comp_df() |> transmute(
       Indicador     = ind,
-      Sausalito     = farm,
+      Establo       = farm,
       Cuenca        = cuenca,
       Referencia    = ifelse(is.na(rec), "—", as.character(rec)),
       `Δ vs Cuenca` = sprintf("%+.1f%%", delta),
@@ -2412,7 +2449,7 @@ server <- function(input, output, session) {
         )
       ),
       class="table table-sm table-hover") |>
-      DT::formatRound(c("Sausalito","Cuenca"), 1) |>
+      DT::formatRound(c("Establo","Cuenca"), 1) |>
       DT::formatStyle("Posición",
         backgroundColor=DT::styleEqual(c("✓ Superior","⚠ Inferior"), c("#DCFCE7","#FEE2E2")),
         color=DT::styleEqual(c("✓ Superior","⚠ Inferior"), c("#15803D","#B91C1C")),

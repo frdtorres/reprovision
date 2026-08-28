@@ -1,19 +1,28 @@
 # ============================================================
-# pipeline/config.R — Configuración del pipeline Reprovisión V5
+# pipeline/config.R — Configuración del pipeline Reprovisión V6
 # Entrada : carpeta Datos (Maestro.xlsx + reportes Excel DairyPlan)
 # Salida  : Output/normalized/*.csv (consumidos por app.R)
+#
+# V6 es agnóstica al establo: la identidad de la finca (nombre, código,
+# localidad, propietario) se lee del Maestro, y los patrones de archivo
+# toleran las distintas convenciones de nombre de los reportes DairyPlan
+# ("... - Sausalito Julio 2026.xlsx", "... - LA ESTRELLA -.xlsx").
 # ============================================================
 
 PIPE_CFG <- local({
   list(
     # Carpeta de entrada. Sobrescribible: REPRO_DATA_DIR=/ruta Rscript pipeline/run.R
     data_dir = Sys.getenv("REPRO_DATA_DIR", unset = file.path("..", "Datos")),
-    out_dir  = file.path("Output", "normalized"),
+    out_dir  = Sys.getenv("REPRO_OUT_DIR",
+                          unset = file.path("Output", "normalized")),
     backup   = TRUE,   # respalda Output/normalized antes de sobrescribir
 
     # Fecha de referencia de los reportes DairyPlan (YYYY-MM-DD).
     # Por defecto se autodetecta como moda de (fecha_insem + dias_insem).
     fecha_ref_override = Sys.getenv("REPRO_FECHA_REF", unset = ""),
+
+    # Etiqueta del universo de comparación del Informe Resumen SOPL
+    cuenca_label = Sys.getenv("REPRO_CUENCA", unset = "Cuenca Lechera SOPL"),
 
     # Parámetros zootécnicos
     dias_gestacion  = 280L,  # gestación promedio
@@ -25,26 +34,41 @@ PIPE_CFG <- local({
     vent_mastitis   = 30L,   # caso de mastitis "activo" (días hacia atrás)
     vent_metritis   = 90L,   # ventana de eventos uterinos (días hacia atrás)
     horizonte_meses = 10L,   # meses futuros proyectados en metricas_mensuales
+    edad_vaquilla   = 12,    # meses desde los que la recría cuenta como reemplazo
 
     eventos_uterinos = c("METRITIS", "RET PLACENTA", "T.UTERINA",
                          "UTERO PEREZOSO", "M. EMBRIONARIA"),
     status_problema  = c("Matar", "Pront"),
 
-    # Patrones de archivo tolerantes al renombre mensual
-    # ("... - Sausalito Julio 2026.xlsx" → "... - Sausalito Agosto 2026.xlsx")
+    # Rangos de validación (evitan publicar una corrida corrupta)
+    rango_vacas = c(50L, 2000L),
+    min_recria  = 20L,
+
+    # Patrones de archivo, evaluados sobre el nombre en mayúsculas: el mismo
+    # patrón sirve para cualquier establo y mes.
     archivos = list(
-      maestro     = list(patron = "^Maestro.*\\.xlsx$",                        requerido = TRUE),
-      prod2       = list(patron = "^PRODUCCION DE LECHE 2\\b.*\\.xlsx$",       requerido = TRUE),
-      prod1       = list(patron = "^PRODUCCION DE LECHE -.*\\.xlsx$",          requerido = FALSE),
-      secas       = list(patron = "^VACAS SECAS\\b.*\\.xlsx$",                 requerido = TRUE),
-      gestantes   = list(patron = "^VACAS GESTANTES\\b.*\\.xlsx$",             requerido = TRUE),
-      inseminadas = list(patron = "^VACAS INSEMINADAS\\b.*\\.xlsx$",           requerido = TRUE),
-      mastitis    = list(patron = "^ANIMALES CON MASTIT.*\\.xlsx$",            requerido = FALSE),
-      registros   = list(patron = "^REGISTROS DE TODO EL REBA.*\\.xlsx$",      requerido = TRUE),
-      revisiones  = list(patron = "^REPORTE DE REVISIONES\\b.*\\.xlsx$",       requerido = FALSE),
-      vaquillas   = list(patron = "^VAQUILLAS -.*\\.xlsx$",                    requerido = FALSE),
-      vaq_test    = list(patron = "^VAQUILLAS PARA TEST\\b.*\\.xlsx$",         requerido = FALSE),
-      acciones    = list(patron = "^ACCIONES VACAS NO INSEMINADAS\\b.*\\.xlsx$", requerido = FALSE)
+      maestro     = list(patron = "^MAESTRO",                        requerido = TRUE),
+      # Los reportes de producción se distinguen por LAYOUT, no por nombre:
+      # en Sausalito son "PRODUCCION DE LECHE" y "... 2"; en Estrella solo
+      # existe "PRODUCCION DE LECHE", con el layout del 2.
+      produccion  = list(patron = "^PRODUCCION DE LECHE",            requerido = TRUE,
+                         multiple = TRUE),
+      secas       = list(patron = "^VACAS SECAS",                    requerido = TRUE),
+      gestantes   = list(patron = "^VACAS GESTANTES|^ANIMALES GESTANTES", requerido = TRUE),
+      inseminadas = list(patron = "^VACAS INSEMINADAS",              requerido = TRUE),
+      registros   = list(patron = "^REGISTROS DE TODO EL REBA",      requerido = TRUE),
+      mastitis    = list(patron = "^ANIMALES CON MASTIT",            requerido = FALSE),
+      revisiones  = list(patron = "^REPORTE DE REVISIONES",          requerido = FALSE),
+      acciones    = list(patron = "^ACCIONES VACAS NO INSEMINADAS",  requerido = FALSE),
+      vaquillas   = list(patron = "^VAQUILLAS +-",                   requerido = FALSE),
+      vaq_test    = list(patron = "^VAQUILLAS PARA TEST",            requerido = FALSE),
+      # Reportes presentes solo en algunos establos: listas explícitas que
+      # reemplazan a las estimaciones cuando están disponibles.
+      a_secar     = list(patron = "^VACAS A SECAR",                  requerido = FALSE),
+      prox_parto  = list(patron = "^VACAS PROXIMAS AL PARTO",        requerido = FALSE),
+      vaq_prox    = list(patron = "^VAQUILLAS PROXIMAS AL PARTO",    requerido = FALSE),
+      problema    = list(patron = "^VACAS PROBLEMA",                 requerido = FALSE),
+      test_prenez = list(patron = "^TEST DE PRE",                    requerido = FALSE)
     ),
 
     # Comparativo establo vs cuenca: valores de referencia técnica y

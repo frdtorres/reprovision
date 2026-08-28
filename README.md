@@ -55,7 +55,7 @@ Convertir registros fragmentados del hato en inteligencia visual accesible, perm
 
 ## Acceso a la aplicación
 
-La versión pública está disponible en el siguiente enlace:
+Versión publicada (despliegue del establo Sausalito, V5):
 
 <div align="center">
 
@@ -65,10 +65,14 @@ La versión pública está disponible en el siguiente enlace:
 
 </div>
 
-## Pipeline de datos (V5)
+> [!NOTE]
+> Esta versión (**V6**) está configurada para el establo **LA ESTRELLA DE DON MANUEL**
+> y todavía no tiene despliegue público propio.
 
-Desde la versión 5 la aplicación se alimenta directamente de la carpeta
-`Datos/` (hermana de `software/`), que contiene:
+## Pipeline de datos (V6)
+
+La aplicación se alimenta directamente de la carpeta `Datos/` (hermana de
+`software/`), que contiene:
 
 - **`Maestro.xlsx`** — maestro SOPL del establo (base principal): hoja
   `Maestro` (registro por vaca), `Histórico` (controles lecheros y calidad)
@@ -81,8 +85,9 @@ Para regenerar las tablas normalizadas que consume `app.R`:
 
 ```bash
 cd software
-Rscript pipeline/run.R                              # usa ../Datos
-REPRO_DATA_DIR="/otra/carpeta" Rscript pipeline/run.R   # otra carpeta de datos
+Rscript pipeline/run.R                                   # usa ../Datos
+REPRO_DATA_DIR="/otra/carpeta" Rscript pipeline/run.R    # otra carpeta de datos
+REPRO_OUT_DIR="/salida/alterna"  Rscript pipeline/run.R  # sin tocar Output/normalized
 ```
 
 El pipeline (`pipeline/`: `config.R`, `utils.R`, `extract.R`, `transform.R`,
@@ -105,6 +110,28 @@ escribir en `Output/normalized/`:
 Los reportes mensuales nuevos solo requieren reemplazar los archivos de
 `Datos/` (los patrones de nombre toleran el cambio de mes) y volver a
 ejecutar `Rscript pipeline/run.R`.
+
+### Un mismo código para cualquier establo
+
+La V6 no tiene ningún establo escrito en el código:
+
+- **Identidad de la finca** (nombre, código, localidad, propietario) se lee del
+  maestro y viaja al tablero en `meta.csv`; los títulos, el panel lateral y el
+  comparativo la toman de ahí.
+- **Nombres de archivo**: los patrones se evalúan sobre el nombre normalizado
+  (mayúsculas, sin acentos), de modo que sirven tanto para
+  `VACAS SECAS - Sausalito Julio 2026.xlsx` como para
+  `VACAS SECAS - LA ESTRELLA -.xlsx`.
+- **Reportes de producción**: se distinguen por su estructura, no por su
+  nombre, porque un establo publica dos y otro solo uno.
+- **Reportes opcionales**: cuando el establo publica listas explícitas
+  (*vacas a secar*, *próximas al parto*, *vaquillas próximas al parto*,
+  *vacas problema*, *test de preñez*), el pipeline las usa como fuente de
+  verdad; si no existen, deriva esos estados de las fechas de gestación.
+- **Serie histórica**: la semilla es por establo
+  (`pipeline/data/historico_seed_<código>.csv`), para que nunca se mezclen las
+  series publicadas de dos fincas. Los meses sin dato quedan vacíos y los
+  gráficos lo indican en su nota al pie.
 
 ## Flujo conceptual
 

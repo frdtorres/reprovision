@@ -1,13 +1,15 @@
 # ============================================================
-# pipeline/run.R — Orquestador del pipeline Reprovisión V5
+# pipeline/run.R — Orquestador del pipeline Reprovisión V6
 #
 # Uso (desde la carpeta software/):
 #   Rscript pipeline/run.R
 # Con otra carpeta de datos:
 #   REPRO_DATA_DIR="/ruta/a/Datos" Rscript pipeline/run.R
 #
-# Lee la carpeta Datos (Maestro.xlsx + reportes DairyPlan) y escribe
-# las tablas normalizadas que consume app.R en Output/normalized/.
+# Lee la carpeta Datos (Maestro.xlsx + reportes DairyPlan) y escribe las
+# tablas normalizadas que consume app.R en Output/normalized/. La identidad
+# del establo se toma del maestro: el mismo código sirve para cualquier
+# finca del servicio.
 # ============================================================
 
 # Ejecutable desde cualquier directorio: ancla el wd a software/
@@ -30,17 +32,26 @@ source(file.path("pipeline", "validate.R"))
 cfg <- PIPE_CFG
 t0  <- Sys.time()
 
-log_step("Reprovisión V5 — pipeline de normalización")
+log_step("Reprovisión V6 — pipeline de normalización")
 log_info("Carpeta de datos : %s", normalizePath(cfg$data_dir, mustWork = FALSE))
 
 # ---- 1. Localizar fuentes ----------------------------------
 log_step("1/5 Localizando fuentes")
 rutas <- lapply(names(cfg$archivos), function(nm) {
   a <- cfg$archivos[[nm]]
-  find_file(cfg$data_dir, a$patron, a$requerido, nm)
+  find_file(cfg$data_dir, a$patron, a$requerido, nm, multiple = isTRUE(a$multiple))
 })
 names(rutas) <- names(cfg$archivos)
-for (nm in names(rutas))
+
+# Los reportes de producción se asignan por layout, no por nombre
+prod <- classify_produccion(rutas$produccion)
+rutas$prod2 <- prod$actual   # estado actual (status + producción del día)
+rutas$prod1 <- prod$acum     # acumulados de la lactación (opcional)
+if (is.na(rutas$prod2))
+  stop("No se encontró un reporte de producción con el estado actual de las vacas",
+       call. = FALSE)
+
+for (nm in setdiff(names(rutas), "produccion"))
   log_info("%-12s %s", nm, ifelse(is.na(rutas[[nm]]), "— no disponible —",
                                   basename(rutas[[nm]])))
 
@@ -60,11 +71,23 @@ src <- list(
   revisiones  = extract_revisiones(rutas$revisiones),
   acciones    = extract_acciones(rutas$acciones),
   vaquillas   = extract_vaquillas(rutas$vaquillas),
-  vaq_test    = extract_vaq_test(rutas$vaq_test)
+  vaq_test    = extract_vaq_test(rutas$vaq_test),
+  # Reportes disponibles solo en algunos establos
+  a_secar     = extract_a_secar(rutas$a_secar),
+  prox_parto  = extract_prox_parto(rutas$prox_parto),
+  vaq_prox    = extract_vaq_prox(rutas$vaq_prox),
+  problema    = extract_problema(rutas$problema),
+  test_prenez = extract_test_prenez(rutas$test_prenez)
 )
+farm <- extract_farm_meta(rutas$maestro)
+
+log_info("establo: %s (cód. %s) · %s", farm$establo, farm$codigo, farm$localidad)
 log_info("maestro %d vacas · ordeño %d · secas %d · gestantes %d · recría (registros) %d",
          nrow(src$maestro), nrow(src$prod2), nrow(src$secas),
          nrow(src$gestantes), sum(src$registros$categoria != "Vacas", na.rm = TRUE))
+log_info("listas explícitas: a secar %d · próx. parto %d · vaq. próx. %d · problema %d · test preñez %d",
+         nrow(src$a_secar), nrow(src$prox_parto), nrow(src$vaq_prox),
+         nrow(src$problema), nrow(src$test_prenez))
 
 fecha_ref <- detectar_fecha_ref(src$inseminadas, src$vaq_test, cfg)
 fin_datos <- detectar_fin_datos(src$inseminadas, src$mastitis, src$acciones, fecha_ref)
@@ -73,6 +96,11 @@ log_info("fecha de referencia DairyPlan: %s · último dato: %s",
 
 # ---- 3. Transformar ----------------------------------------
 log_step("3/5 Construyendo tablas normalizadas")
+# La semilla del histórico es por establo: nunca debe mezclarse la serie
+# publicada de una finca con los datos de otra.
+seed_path <- file.path("pipeline", "data",
+                       sprintf("historico_seed_%s.csv", farm$codigo))
+
 out <- list()
 out$vacas    <- build_vacas_maestro(src, fecha_ref, fin_datos, cfg)
 out$recria   <- build_recria_maestro(src, out$vacas, fecha_ref, cfg)
@@ -82,15 +110,14 @@ out$metricas <- build_metricas_mensuales(out$vacas, out$recria, src,
 out$tc       <- build_tc_servicio(src)
 out$calidad  <- build_calidad(src$historico)
 out$comp     <- build_comparativo(src$informe, cfg)
-out$hist     <- build_historico_sopl(src$informe, src$historico,
-                                     file.path("pipeline", "data", "historico_seed.csv"))
+out$hist     <- build_historico_sopl(src$informe, src$historico, seed_path)
 log_info("vacas %d · recría %d · kpis %d · meses %d · calidad %d · histórico %d",
          nrow(out$vacas), nrow(out$recria), nrow(out$kpis),
          nrow(out$metricas), nrow(out$calidad), nrow(out$hist))
 
 # ---- 4. Validar --------------------------------------------
 log_step("4/5 Validando")
-val <- validar_salidas(out, src, fecha_ref, fin_datos)
+val <- validar_salidas(out, src, fecha_ref, fin_datos, cfg)
 for (a in val$avisos)    log_info("AVISO  : %s", a)
 for (p in val$problemas) log_info("ERROR  : %s", p)
 if (length(val$problemas))
@@ -121,9 +148,12 @@ escribir(out$comp,     "comparativo.csv")
 escribir(out$hist,     "historico_sopl.csv")
 
 meta <- tibble(
-  clave = c("fecha_referencia", "fin_datos", "mes_informe", "n_informe",
-            "fecha_control", "generado", "carpeta_datos"),
-  valor = c(as.character(fecha_ref), as.character(fin_datos),
+  clave = c("establo", "codigo_establo", "localidad", "propietario",
+            "cuenca_label", "fecha_referencia", "fin_datos", "mes_informe",
+            "n_informe", "fecha_control", "generado", "carpeta_datos"),
+  valor = c(farm$establo, farm$codigo, farm$localidad, farm$propietario,
+            cfg$cuenca_label,
+            as.character(fecha_ref), as.character(fin_datos),
             mes_label_es(src$informe$meta$mes_evaluado),
             src$informe$meta$n_informe,
             as.character(src$informe$meta$fecha_control),

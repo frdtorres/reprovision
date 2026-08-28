@@ -38,14 +38,26 @@ build_vacas_maestro <- function(src, fecha_ref, fin_datos, cfg) {
                             status, gp)
   ) %>% distinct(vaca_id, .keep_all = TRUE)
 
-  # Parto esperado por vaca gestante (para secado y próximos partos)
+  # Parto esperado por vaca gestante. Orden de preferencia: fechas que el
+  # propio software publica (próximas al parto, a secar, secas) y, como
+  # último recurso, la estimación a partir del día de gestación.
   parto_esp <- bind_rows(
+    src$prox_parto %>% filter(!is.na(fecha_parto_est)) %>%
+      transmute(vaca_id, fecha_parto_esp = fecha_parto_est),
+    src$a_secar %>% filter(motivo == "gestacion", !is.na(fecha_parto_est)) %>%
+      transmute(vaca_id, fecha_parto_esp = fecha_parto_est),
     src$secas %>% filter(!is.na(fecha_parto_esp)) %>%
       transmute(vaca_id, fecha_parto_esp),
     src$gestantes %>% filter(!is.na(dia_gest)) %>%
       transmute(vaca_id,
                 fecha_parto_esp = fecha_ref + cfg$dias_gestacion - dia_gest)
   ) %>% distinct(vaca_id, .keep_all = TRUE)
+
+  # Fecha de secado recomendada por el software (si el establo la publica)
+  secado_rec <- src$a_secar %>%
+    filter(!is.na(fecha_secado_rec)) %>%
+    distinct(vaca_id, .keep_all = TRUE) %>%
+    select(vaca_id, fecha_secado_rec, motivo_secado = motivo)
 
   n_mast <- src$mastitis %>% count(vaca_id, name = "n_mastitis")
   mast_activa <- src$mastitis %>%
@@ -69,12 +81,16 @@ build_vacas_maestro <- function(src, fecha_ref, fin_datos, cfg) {
     left_join(src$prod1 %>% select(vaca_id, lact_num_p1 = lact_num),
               by = "vaca_id") %>%
     left_join(parto_esp, by = "vaca_id") %>%
+    left_join(secado_rec, by = "vaca_id") %>%
     left_join(n_mast, by = "vaca_id") %>%
     mutate(
       gestante   = vaca_id %in% src$gestantes$vaca_id |
                    (vaca_id %in% src$secas$vaca_id[!is.na(src$secas$dias_prenez) &
                                                    src$secas$dias_prenez > 0]),
-      inseminada = !gestante & vaca_id %in% src$inseminadas$vaca_id,
+      # inseminada = servida sin diagnóstico; el reporte de test de preñez
+      # (cuando existe) completa a las que aún no figuran como inseminadas
+      inseminada = !gestante & (vaca_id %in% src$inseminadas$vaca_id |
+                                vaca_id %in% src$test_prenez$vaca_id),
 
       lact_num = coalesce(lact_num_m, lact_num_g, lact_num_p1),
       lact_categoria = case_when(
@@ -117,12 +133,20 @@ build_vacas_maestro <- function(src, fecha_ref, fin_datos, cfg) {
         TRUE                          ~ "Vacía"
       ),
 
-      problema      = status %in% cfg$status_problema,
-      proxima_parto = !is.na(fecha_parto_esp) &
-                      fecha_parto_esp <= fecha_ref + cfg$vent_prox_parto,
-      para_secar    = categoria_principal == "ORDEÑO" & gestante &
-                      !is.na(fecha_parto_esp) &
-                      (fecha_parto_esp - cfg$dias_secado) <= fecha_ref + cfg$vent_para_secar,
+      # Banderas operativas: mandan las listas que publica el software y,
+      # si el establo no las emite, se derivan de las fechas esperadas.
+      problema      = status %in% cfg$status_problema |
+                      vaca_id %in% src$problema$vaca_id,
+      proxima_parto = if (nrow(src$prox_parto))
+                        vaca_id %in% src$prox_parto$vaca_id
+                      else !is.na(fecha_parto_esp) &
+                           fecha_parto_esp <= fecha_ref + cfg$vent_prox_parto,
+      para_secar    = if (nrow(src$a_secar))
+                        vaca_id %in% src$a_secar$vaca_id
+                      else categoria_principal == "ORDEÑO" & gestante &
+                           !is.na(fecha_parto_esp) &
+                           (fecha_parto_esp - cfg$dias_secado) <=
+                             fecha_ref + cfg$vent_para_secar,
       con_mastitis  = vaca_id %in% mast_activa$vaca_id,
       n_mastitis    = coalesce(n_mastitis, 0L)
     ) %>%
@@ -130,7 +154,8 @@ build_vacas_maestro <- function(src, fecha_ref, fin_datos, cfg) {
            subcat_ordeno, subcat_seca, lact_num, lact_categoria, del, prod_kg,
            prom_prod, lote, fecha_parto, dia_gest, nro_insem, dias_abierta,
            gestante, inseminada, problema, proxima_parto, para_secar,
-           con_mastitis, n_mastitis, fecha_parto_esp, prod_305, prod_campana)
+           con_mastitis, n_mastitis, fecha_parto_esp, fecha_secado_rec,
+           motivo_secado, prod_305, prod_campana)
 
   vacas
 }
@@ -152,8 +177,15 @@ build_recria_maestro <- function(src, vacas, fecha_ref, cfg) {
     )
 
   vaq <- src$vaquillas
+  # Fecha de parto de las vaquillas: la del reporte de próximas al parto
+  # (confirmada) tiene prioridad sobre la del listado de preñadas.
+  vaq_fpp <- src$vaq_prox %>% filter(!is.na(fecha_parto_est)) %>%
+    distinct(vaq_id, .keep_all = TRUE) %>%
+    select(vaq_id, fecha_parto_prox = fecha_parto_est)
+
   recria <- base %>%
     left_join(vaq %>% select(-any_of(c("gp"))), by = "vaq_id") %>%
+    left_join(vaq_fpp, by = "vaq_id") %>%
     mutate(
       seccion = coalesce(seccion,
                          ifelse(grepl("^Vaquillas", categoria_registro),
@@ -161,9 +193,13 @@ build_recria_maestro <- function(src, vacas, fecha_ref, cfg) {
       status  = coalesce(status_rep,
                          ifelse(seccion == "inseminada", "Insem", NA_character_),
                          status_reg),
+      fecha_parto = if ("fecha_parto" %in% names(.))
+                      coalesce(fecha_parto_prox, fecha_parto) else fecha_parto_prox,
       en_test_prenez = vaq_id %in% src$vaq_test$vaq_id,
-      proxima_parto  = seccion == "prenada" & !is.na(fecha_parto) &
-                       fecha_parto <= fecha_ref + cfg$vent_prox_parto
+      proxima_parto  = if (nrow(src$vaq_prox))
+                         vaq_id %in% src$vaq_prox$vaq_id
+                       else seccion == "prenada" & !is.na(fecha_parto) &
+                            fecha_parto <= fecha_ref + cfg$vent_prox_parto
     ) %>%
     select(vaq_id, `gp.x`, seccion, categoria_registro, fecha_nacimiento,
            edad_meses, status, nombre_vaq, reg, any_of(c(
@@ -205,13 +241,28 @@ build_kpis <- function(vacas, recria, src, fecha_ref, fin_datos, cfg) {
   # Tasa de concepción global: preñeces / servicios totales registrados
   # (nro. de servicio concepcional de las gestantes + servicios acumulados
   # de las vacas aún inseminadas sin diagnóstico)
+  # Las servidas sin diagnóstico pueden venir de dos reportes; se unifican
+  # por vaca para no contar dos veces los mismos servicios.
+  servidas <- bind_rows(
+      src$inseminadas %>% select(vaca_id, nro_insem, fecha_insem),
+      src$test_prenez %>% select(vaca_id, nro_insem, fecha_insem)
+    ) %>%
+    filter(!is.na(vaca_id)) %>%
+    group_by(vaca_id) %>%
+    summarise(nro_insem = max(nro_insem, na.rm = TRUE),
+              fecha_insem = suppressWarnings(max(fecha_insem, na.rm = TRUE)),
+              .groups = "drop") %>%
+    mutate(nro_insem = ifelse(is.finite(nro_insem), nro_insem, NA_integer_),
+           fecha_insem = as.Date(ifelse(is.finite(fecha_insem), fecha_insem, NA),
+                                 origin = "1970-01-01"))
+
   servicios <- sum(src$gestantes$nro_insem, na.rm = TRUE) +
-               sum(src$inseminadas$nro_insem, na.rm = TRUE)
+               sum(servidas$nro_insem, na.rm = TRUE)
   tc_glob <- if (servicios > 0) 100 * n_gest / servicios else NA_real_
 
   # Tasa de detección de celo (estimada): vacas servidas en los últimos
   # 21 días / vacas elegibles (vacías con DEL ≥ VWP)
-  servidas_21 <- src$inseminadas %>%
+  servidas_21 <- servidas %>%
     filter(!is.na(fecha_insem), fecha_insem >= fin_datos - cfg$vent_celo) %>%
     distinct(vaca_id) %>% nrow()
   elegibles <- vacas %>%
@@ -220,13 +271,18 @@ build_kpis <- function(vacas, recria, src, fecha_ref, fin_datos, cfg) {
   tasa_prenez <- if (!is.na(tasa_celo) && !is.na(tc_glob))
     tasa_celo * tc_glob / 100 else NA_real_
 
-  # Salud uterina: vacas con evento uterino en la ventana reciente
+  # Salud uterina: vacas con evento uterino en la ventana reciente. Se suman
+  # los controles de útero del reporte de vacas problema cuando existe.
   eventos <- bind_rows(src$revisiones, src$acciones)
-  vacas_uter <- eventos %>%
+  ids_uter <- eventos %>%
     filter(evento %in% cfg$eventos_uterinos,
            !is.na(fecha), fecha >= fin_datos - cfg$vent_metritis) %>%
-    distinct(vaca_id) %>% nrow()
-  pct_metritis <- pct(vacas_uter)
+    pull(vaca_id)
+  if (nrow(src$problema))
+    ids_uter <- c(ids_uter, src$problema$vaca_id[
+      !is.na(src$problema$fecha_utero) &
+      src$problema$fecha_utero >= fin_datos - cfg$vent_metritis])
+  pct_metritis <- pct(length(unique(ids_uter)))
 
   dias_primer_serv <- media(c(
     src$gestantes$dias_abierta[src$gestantes$nro_insem == 1],
@@ -271,7 +327,7 @@ build_kpis <- function(vacas, recria, src, fecha_ref, fin_datos, cfg) {
       dias_primer_serv, dias_seca_prom,
       sum(vacas$para_secar, na.rm = TRUE), sum(vacas$proxima_parto, na.rm = TRUE),
       # vaquillas de reemplazo: recría con ≥ 12 meses de edad
-      sum(recria$edad_meses >= 12, na.rm = TRUE)
+      sum(recria$edad_meses >= cfg$edad_vaquilla, na.rm = TRUE)
     )
   )
 }
@@ -309,9 +365,13 @@ build_metricas_mensuales <- function(vacas, recria, src, historico,
     group_by(anio, mes, mes_label) %>%
     summarise(prom_prod = media(prom_prod), .groups = "drop")
 
-  # Proyección: secados esperados (parto esperado − 60 d, vacas en ordeño)
-  secar <- mes_de(with(vacas, fecha_parto_esp[categoria_principal == "ORDEÑO" &
-                                              gestante] - cfg$dias_secado)) %>%
+  # Proyección: secados. Se usa la fecha recomendada por el software cuando
+  # existe y, si no, el parto esperado menos el período seco objetivo.
+  f_secado <- with(vacas, coalesce(
+    fecha_secado_rec,
+    if_else(categoria_principal == "ORDEÑO" & gestante,
+            fecha_parto_esp - cfg$dias_secado, as.Date(NA))))
+  secar <- mes_de(f_secado) %>%
     count(anio, mes, mes_label, name = "n_secar")
 
   # Proyección: partos esperados (vacas gestantes + vaquillas preñadas)
@@ -368,9 +428,10 @@ build_comparativo <- function(informe, cfg) {
     mutate(
       farm   = ifelse(letra == "O", round(establo, 2), round(establo, 1)),
       cuenca = ifelse(letra == "O", round(cuenca, 2),  round(cuenca, 1)),
-      periodo = mes_label_es(informe$meta$mes_evaluado)
+      periodo = mes_label_es(informe$meta$mes_evaluado),
+      cuenca_label = cfg$cuenca_label
     ) %>%
-    select(ind, farm, cuenca, rec, mas_alto, periodo)
+    select(ind, farm, cuenca, rec, mas_alto, periodo, cuenca_label)
 }
 
 # ---- Histórico SOPL (libro mayor mensual A..R) -------------
