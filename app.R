@@ -34,7 +34,23 @@ INK3    <- "#61788D"   # texto de contexto (contraste AA sobre blanco)
 LINE    <- "#E3EBF2"   # separadores
 PAL6    <- c(BLUE, GREEN, AMBER, RED, PURPLE, GRAY)
 
-NORM_DIR <- file.path("Output", "normalized")
+# Tablas normalizadas generadas por pipeline/run.R desde la carpeta Datos
+NORM_DIR <- Sys.getenv("REPRO_NORM_DIR", unset = file.path("Output", "normalized"))
+
+# Periodo del tablero: mes de los datos según meta.csv del pipeline
+PERIODO_LABEL <- local({
+  p <- file.path(NORM_DIR, "meta.csv")
+  fb <- "Junio 2026"
+  if (!file.exists(p)) return(fb)
+  m <- tryCatch(suppressWarnings(read.csv(p, stringsAsFactors = FALSE)),
+                error = function(e) NULL)
+  if (is.null(m) || !all(c("clave", "valor") %in% names(m))) return(fb)
+  fd <- suppressWarnings(as.Date(m$valor[m$clave == "fin_datos"][1]))
+  if (is.na(fd)) return(fb)
+  meses <- c("Enero","Febrero","Marzo","Abril","Mayo","Junio",
+             "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre")
+  paste(meses[as.integer(format(fd, "%m"))], format(fd, "%Y"))
+})
 
 # ── Tema bslib ────────────────────────────────────────────────
 TEMA <- bs_theme(
@@ -83,7 +99,15 @@ load_data <- function() {
   }
 
   list(kpis=rd("kpis_hato.csv"), vacas=vacas, recria=recria,
-       mens=rd("metricas_mensuales.csv"), tc=rd("tc_por_servicio.csv"))
+       mens=rd("metricas_mensuales.csv"), tc=rd("tc_por_servicio.csv"),
+       calidad=rd("calidad_leche.csv"), meta=rd("meta.csv"))
+}
+
+# Valor de meta.csv (metadatos del pipeline), con respaldo
+meta_val <- function(meta, clave, fb = NA_character_) {
+  if (is.null(meta) || !all(c("clave","valor") %in% names(meta))) return(fb)
+  v <- meta$valor[meta$clave == clave]
+  if (!length(v) || is.na(v[1])) fb else as.character(v[1])
 }
 
 # ── Helpers de datos ─────────────────────────────────────────
@@ -101,6 +125,113 @@ bdg <- function(cls) {
   lbl <- switch(cls, ok="✓ Óptimo", war="⚠ Atención", bad="✗ Crítico", "—")
   tags$span(class=paste0("bdg bdg-", cls), lbl)
 }
+
+# ════════════════════════════════════════════════════════════
+# DATOS HISTÓRICOS – ESTABLO SAUSALITO (hardcoded)
+# Fuentes Jun-26: Informe Mensual al Ganadero N° 0248-2026 (anclas Jun-25,
+# May-26, Jun-26), Estadísticas de Producción DairyPlan (series mensuales
+# B, C, D, N) e histórico del informe (L, M). A = L × D.
+# Indicadores E–K, Ñ, O–R sólo disponibles en los meses de informe.
+# ════════════════════════════════════════════════════════════
+.meses <- c("Jun-25","Jul-25","Ago-25","Set-25","Oct-25","Nov-25",
+            "Dic-25","Ene-26","Feb-26","Mar-26","Abr-26","May-26","Jun-26")
+HIST_SAUS <- data.frame(
+  Mes                              = .meses,
+  A_prod_total                     = c(5620.7,5745.4,7531.7,8303.2,8387.8,8349.0,7734.2,7485.0,6718.1,6381.3,6252.6,6023.4,5950.3),
+  B_vacas_prod                     = c(168,193,210,229,237,229,225,221,218,216,202,191,191),
+  C_vacas_seca                     = c(59,46,31,20,10,14,22,28,30,28,40,51,48),
+  D_total_vacas                    = c(227,238,241,249,247,242,247,250,248,244,242,242,239),
+  E_vaquillonas_paridas            = c(8,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,6,2),
+  F_vacas_paridas                  = c(11,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,10,19),
+  G_vacas_secadas                  = c(28,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,22,17),
+  H_vacas_salidas                  = c(8,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,8,5),
+  I_1P_salidas                     = c(3,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,3,1),
+  J_mas1P_salidas                  = c(5,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,5,4),
+  K_padre_ident                    = c(227,238,241,249,247,242,247,250,248,244,242,242,239),
+  L_prom_gral                      = c(24.8,24.1,31.2,33.4,34.0,34.5,31.3,30.0,27.1,26.1,25.9,24.9,24.9),
+  M_prom_prod                      = c(33.5,32.1,36.8,36.6,36.1,35.7,34.5,33.6,30.6,29.9,30.8,31.5,31.2),
+  N_DEL                            = c(165.8,132,128,139,158,169,183,191,197,192,191,186.1,178.0),
+  N2_dias_seca                     = c(49,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,55,55),
+  O_interv_partos                  = c(13.6,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,13.7,13.6),
+  P_prod_305d                      = c(10663.6,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,10672.2,10731.3),
+  Q_dur_campana                    = c(331.9,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,337.9,324.2),
+  R_prod_campana                   = c(10892.5,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,11481.4,11218.8),
+  stringsAsFactors = FALSE
+)
+colnames(HIST_SAUS) <- c(
+  "Mes",
+  "A. Prod. total (kg/día)", "B. Vacas producción", "C. Vacas seca",  "D. Total vacas", "E. Vaquillonas paridas", "F. Vacas paridas",
+  "G. Vacas secadas", "H. Vacas salidas", "I. 1°P salidas",
+  "J. +1P salidas", "K. Padre ident.", "L. Prom. gral. (kg/v/d)",
+  "M. Prom. prod. (kg/v/d)", "N. DEL (días)", "Ñ. Días seca",
+  "O. Interv. partos (m)", "P. Prod. 305d (kg/v)",
+  "Q. Duración campaña (d)", "R. Prod. campaña (kg/v)"
+)
+
+# Si el pipeline generó historico_sopl.csv (ventana móvil actualizada con el
+# Informe Resumen del maestro), reemplaza la matriz hardcodeada de arriba.
+.hist_pipe <- local({
+  p <- file.path(NORM_DIR, "historico_sopl.csv")
+  if (!file.exists(p)) return(NULL)
+  h <- suppressWarnings(read_csv(p, show_col_types = FALSE, na = c("", "NA")))
+  cols <- c("Mes", "A_prod_total", "B_vacas_prod", "C_vacas_seca",
+            "D_total_vacas", "E_vaquillonas_paridas", "F_vacas_paridas",
+            "G_vacas_secadas", "H_vacas_salidas", "I_1P_salidas",
+            "J_mas1P_salidas", "K_padre_ident", "L_prom_gral", "M_prom_prod",
+            "N_DEL", "N2_dias_seca", "O_interv_partos", "P_prod_305d",
+            "Q_dur_campana", "R_prod_campana")
+  if (!all(cols %in% names(h)) || nrow(h) < 6) return(NULL)
+  as.data.frame(h[, cols])
+})
+if (!is.null(.hist_pipe)) {
+  colnames(.hist_pipe) <- colnames(HIST_SAUS)
+  HIST_SAUS <- .hist_pipe
+  .meses <- HIST_SAUS$Mes
+}
+
+# ── Datos comparativos Establo vs Cuenca ───────────────────
+# Línea base de respaldo (Informe N° 0248-2026, Jun-26); si el pipeline
+# generó comparativo.csv, el bloque local() de abajo la actualiza al mes
+# del Informe Resumen vigente. Los indicadores que también existen en
+# Output/normalized se sobrescriben con el dato validado en comp_df() (server),
+# para que el Comparativo no contradiga a Productivo.
+COMP_BASE <- data.frame(
+  ind      = c("Prom. gral. (kg/v/d)","Prom. prod. (kg/v/d)","Prod. 305d (kg/v)",
+               "Prod. campaña (kg/v)","DEL prom. (días)","Días en seca",
+               "Interv. partos (m)","Duración campaña (d)"),
+  farm     = c(24.9, 31.2, 10731.3, 11218.8, 178.0, 55.0, 13.6, 324.2),
+  cuenca   = c(23.9, 29.3, 11210.0, 12448.4, 196.8, 63.0, 14.6, 359.0),
+  rec      = c(28.0, 30.0, 9000,  9750,    150,   60,   12,   305),
+  mas_alto = c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
+  stringsAsFactors = FALSE
+)
+COMP_PERIODO <- "Jun-26"
+
+# comparativo.csv (pipeline): Informe Resumen SOPL del mes evaluado.
+# Actualiza establo, cuenca y periodo; conserva referencia y dirección.
+local({
+  p <- file.path(NORM_DIR, "comparativo.csv")
+  if (!file.exists(p)) return(invisible())
+  cc <- suppressWarnings(read_csv(p, show_col_types = FALSE, na = c("", "NA")))
+  if (!all(c("ind", "farm", "cuenca") %in% names(cc))) return(invisible())
+  i <- match(COMP_BASE$ind, cc$ind)
+  ok <- !is.na(i)
+  COMP_BASE$farm[ok]   <<- cc$farm[i[ok]]
+  COMP_BASE$cuenca[ok] <<- cc$cuenca[i[ok]]
+  if ("periodo" %in% names(cc) && !is.na(cc$periodo[1]))
+    COMP_PERIODO <<- cc$periodo[1]
+})
+
+# Deriva las columnas de comparación. Se aplica DESPUÉS de sobrescribir `farm`,
+# de modo que deltas, colores y posición reflejen el dato validado.
+comp_metrics <- function(df) df |> mutate(
+  delta     = (farm - cuenca) / abs(cuenca) * 100,
+  delta_adj = ifelse(mas_alto, delta, -delta),
+  mejor     = delta_adj >= 0,
+  color     = ifelse(mejor, GREEN, RED),
+  grupo     = factor(ifelse(mas_alto, "Mayor es mejor  ▲", "Menor es mejor  ▼"))
+)
+
 
 # ════════════════════════════════════════════════════════════
 # GRÁFICOS
@@ -601,7 +732,7 @@ UI_SIDEBAR <- tags$aside(
 
   tags$div(class = "side-foot",
     svg_campo_sidebar(),
-    tags$p(class = "side-foot-txt", "Establo Sausalito · Junio 2026"))
+    tags$p(class = "side-foot-txt", paste("Establo Sausalito ·", PERIODO_LABEL)))
 )
 
 # ── Encabezado contextual (bienvenida + periodo) ───────────────
@@ -617,7 +748,7 @@ UI_TOPBAR <- tags$header(
         tags$span(class = "selector-ico", bs_icon("calendar3")),
         tags$span(class = "selector-box",
           tags$span(class = "selector-lbl", "Periodo"),
-          tags$span(class = "selector-val", "Junio 2026")),
+          tags$span(class = "selector-val", PERIODO_LABEL)),
         tags$span(class = "selector-caret", bs_icon("chevron-down"))),
 
       tags$div(class = "selector selector-alt",
@@ -670,7 +801,7 @@ TAB_INICIO <- tagList(
 )
 
 TAB_PRODUCTIVO <- tagList(
-  sec_hdr("Indicadores productivos", "Junio 2026 · Establo Sausalito"),
+  sec_hdr("Indicadores productivos", paste(PERIODO_LABEL, "· Establo Sausalito")),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_home"), uiOutput("vb_vacas"), uiOutput("vb_recria"),
     uiOutput("vb_del"),  uiOutput("vb_lact"),  uiOutput("vb_prod")),
@@ -703,7 +834,7 @@ TAB_CALIDAD <- tagList(
 )
 
 TAB_REPRODUCTIVO <- tagList(
-  sec_hdr("Indicadores reproductivos", "Junio 2026 · Establo Sausalito"),
+  sec_hdr("Indicadores reproductivos", paste(PERIODO_LABEL, "· Establo Sausalito")),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_pg"), uiOutput("vb_celo"), uiOutput("vb_tc"),
     uiOutput("vb_tp"), uiOutput("vb_metritis")),
@@ -731,7 +862,8 @@ TAB_REPRODUCTIVO <- tagList(
 
 TAB_MENSUAL <- tagList(
   sec_hdr("Histórico mensual — Establo Sausalito",
-          "Evolución de junio 2025 a junio 2026"),
+          paste0("Evolución de ", HIST_SAUS$Mes[1], " a ",
+                 HIST_SAUS$Mes[nrow(HIST_SAUS)])),
   # Filtros de período (se conservan operativos, sin ocupar la pantalla)
   tags$div(class = "filtros-ocultos",
     selectInput("sel_anio", "Año", choices = NULL, width = "100%"),
@@ -749,13 +881,14 @@ TAB_MENSUAL <- tagList(
            icono = "calendar2-week", sub = "Días promedio")),
 
   panel(class  = "panel-tabla",
-        titulo = "Seguimiento mensual de indicadores (Jun-25 → Jun-26)",
+        titulo = paste0("Seguimiento mensual de indicadores (", HIST_SAUS$Mes[1],
+                        " → ", HIST_SAUS$Mes[nrow(HIST_SAUS)], ")"),
         icono  = "calendar3",
         DT::DTOutput("tbl_hist"))
 )
 
 TAB_COMPARATIVO <- tagList(
-  sec_hdr("Comparativo con la cuenca", "Junio 2026 · Cuenca Lechera Lima Norte"),
+  sec_hdr("Comparativo con la cuenca", paste(PERIODO_LABEL, "· Cuenca Lechera Lima Norte")),
   tags$div(class = "kpi-row auto",
     uiOutput("vb_comp_establo"), uiOutput("vb_comp_prom"),
     uiOutput("vb_comp_prod"),    uiOutput("vb_comp_305")),
@@ -766,7 +899,7 @@ TAB_COMPARATIVO <- tagList(
 
   sec_hdr("Tabla detallada — Sausalito vs. cuenca"),
   panel(class  = "panel-tabla",
-        titulo = "Comparativo Jun-26 · Cuenca Lechera Lima Norte",
+        titulo = paste("Comparativo", COMP_PERIODO, "· Cuenca Lechera Lima Norte"),
         icono  = "table",
         DT::DTOutput("tbl_comp"))
 )
@@ -802,74 +935,6 @@ ui <- page(
       )
     )
   )
-)
-
-# ════════════════════════════════════════════════════════════
-# DATOS HISTÓRICOS – ESTABLO SAUSALITO (hardcoded)
-# Fuentes Jun-26: Informe Mensual al Ganadero N° 0248-2026 (anclas Jun-25,
-# May-26, Jun-26), Estadísticas de Producción DairyPlan (series mensuales
-# B, C, D, N) e histórico del informe (L, M). A = L × D.
-# Indicadores E–K, Ñ, O–R sólo disponibles en los meses de informe.
-# ════════════════════════════════════════════════════════════
-.meses <- c("Jun-25","Jul-25","Ago-25","Set-25","Oct-25","Nov-25",
-            "Dic-25","Ene-26","Feb-26","Mar-26","Abr-26","May-26","Jun-26")
-HIST_SAUS <- data.frame(
-  Mes                              = .meses,
-  A_prod_total                     = c(5620.7,5745.4,7531.7,8303.2,8387.8,8349.0,7734.2,7485.0,6718.1,6381.3,6252.6,6023.4,5950.3),
-  B_vacas_prod                     = c(168,193,210,229,237,229,225,221,218,216,202,191,191),
-  C_vacas_seca                     = c(59,46,31,20,10,14,22,28,30,28,40,51,48),
-  D_total_vacas                    = c(227,238,241,249,247,242,247,250,248,244,242,242,239),
-  E_vaquillonas_paridas            = c(8,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,6,2),
-  F_vacas_paridas                  = c(11,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,10,19),
-  G_vacas_secadas                  = c(28,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,22,17),
-  H_vacas_salidas                  = c(8,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,8,5),
-  I_1P_salidas                     = c(3,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,3,1),
-  J_mas1P_salidas                  = c(5,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,5,4),
-  K_padre_ident                    = c(227,238,241,249,247,242,247,250,248,244,242,242,239),
-  L_prom_gral                      = c(24.8,24.1,31.2,33.4,34.0,34.5,31.3,30.0,27.1,26.1,25.9,24.9,24.9),
-  M_prom_prod                      = c(33.5,32.1,36.8,36.6,36.1,35.7,34.5,33.6,30.6,29.9,30.8,31.5,31.2),
-  N_DEL                            = c(165.8,132,128,139,158,169,183,191,197,192,191,186.1,178.0),
-  N2_dias_seca                     = c(49,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,55,55),
-  O_interv_partos                  = c(13.6,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,13.7,13.6),
-  P_prod_305d                      = c(10663.6,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,10672.2,10731.3),
-  Q_dur_campana                    = c(331.9,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,337.9,324.2),
-  R_prod_campana                   = c(10892.5,NA,NA,NA,NA,NA,NA,NA,NA,NA,NA,11481.4,11218.8),
-  stringsAsFactors = FALSE
-)
-colnames(HIST_SAUS) <- c(
-  "Mes",
-  "A. Prod. total (kg/día)", "B. Vacas producción", "C. Vacas seca",  "D. Total vacas", "E. Vaquillonas paridas", "F. Vacas paridas",
-  "G. Vacas secadas", "H. Vacas salidas", "I. 1°P salidas",
-  "J. +1P salidas", "K. Padre ident.", "L. Prom. gral. (kg/v/d)",
-  "M. Prom. prod. (kg/v/d)", "N. DEL (días)", "Ñ. Días seca",
-  "O. Interv. partos (m)", "P. Prod. 305d (kg/v)",
-  "Q. Duración campaña (d)", "R. Prod. campaña (kg/v)"
-)
-
-# ── Datos comparativos Establo vs Cuenca – Jun-26 ──────────
-# Informe Mensual N° 0248-2026: Establo Jun-26 vs promedio de cuenca (mes anterior)
-# `farm` es la línea base del informe. Los indicadores que también existen en
-# Output/normalized se sobrescriben con el dato validado en comp_df() (server),
-# para que el Comparativo no contradiga a Productivo.
-COMP_BASE <- data.frame(
-  ind      = c("Prom. gral. (kg/v/d)","Prom. prod. (kg/v/d)","Prod. 305d (kg/v)",
-               "Prod. campaña (kg/v)","DEL prom. (días)","Días en seca",
-               "Interv. partos (m)","Duración campaña (d)"),
-  farm     = c(24.9, 31.2, 10731.3, 11218.8, 178.0, 55.0, 13.6, 324.2),
-  cuenca   = c(23.9, 29.3, 11210.0, 12448.4, 196.8, 63.0, 14.6, 359.0),
-  rec      = c(28.0, 30.0, 9000,  9750,    150,   60,   12,   305),
-  mas_alto = c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
-  stringsAsFactors = FALSE
-)
-
-# Deriva las columnas de comparación. Se aplica DESPUÉS de sobrescribir `farm`,
-# de modo que deltas, colores y posición reflejen el dato validado.
-comp_metrics <- function(df) df |> mutate(
-  delta     = (farm - cuenca) / abs(cuenca) * 100,
-  delta_adj = ifelse(mas_alto, delta, -delta),
-  mejor     = delta_adj >= 0,
-  color     = ifelse(mejor, GREEN, RED),
-  grupo     = factor(ifelse(mas_alto, "Mayor es mejor  ▲", "Menor es mejor  ▼"))
 )
 
 # ════════════════════════════════════════════════════════════
@@ -912,10 +977,12 @@ server <- function(input, output, session) {
   })
 
   output$vb_recria <- renderUI({
-    nv <- kv(D()$kpis,"N_VACAS_TOTAL"); nr <- kv(D()$kpis,"N_RECRIA_TOTAL")
+    # vaquillas de reemplazo (≥ 12 meses); respaldo: recría total
+    nv <- kv(D()$kpis,"N_VACAS_TOTAL"); nr <- kv(D()$kpis,"N_VAQUILLAS")
+    if (is.na(nr)) nr <- kv(D()$kpis,"N_RECRIA_TOTAL")
     prc <- if (!is.na(nv)&&!is.na(nr)&&(nv+nr)>0) nr/(nv+nr)*100 else NA_real_
     th <- if (!is.na(prc)&&prc>=25&&prc<=35) "success" else if (!is.na(prc)&&prc>=20&&prc<=40) "warning" else "danger"
-    vb("VACAS RECRIA", fmt(141), "iconos/vacas_recria.png", th,
+    vb("VACAS RECRIA", fmt(nr), "iconos/vacas_recria.png", th,
        contexto = "Vaquillas de reemplazo")
   })
 
@@ -944,55 +1011,90 @@ server <- function(input, output, session) {
   #   vb("% Mastitis", paste0(fmt(pm,1),"%"), "virus", th)
   # })
 
-  # ── PANEL MUESTRA DE LECHE (estático) ────────────────────
+  # ── PANEL MUESTRA DE LECHE ───────────────────────────────
+  # Último control lechero de calidad_leche.csv (hoja Histórico del
+  # maestro SOPL); respaldo: valores del último informe consolidado.
+  cal_ultimo <- reactive({
+    cal <- D()$calidad
+    if (!is.null(cal) && nrow(cal) &&
+        all(c("ccs_miles", "grasa_pct", "proteina_pct") %in% names(cal))) {
+      u <- cal[nrow(cal), ]
+      list(ccs = as.numeric(u$ccs_miles), grasa = as.numeric(u$grasa_pct),
+           prot = as.numeric(u$proteina_pct),
+           mes = if ("mes_label" %in% names(cal)) as.character(u$mes_label) else NA)
+    } else list(ccs = 167, grasa = 4.34, prot = 3.42, mes = NA)
+  })
+
   output$panel_muestra <- renderUI({
+    q <- cal_ultimo()
+    ctx <- \(u) if (is.na(q$mes)) u else paste0(u, " · ", q$mes)
     m <- list(
-      c("Células somáticas", "167",  "iconos/csc.png", "success", "×10³ céls/ml"),
-      c("Grasa",             "4.34", "iconos/porcentajedegrasa.png", "primary", "% de la leche"),
-      c("Proteína",          "3.42", "activity",     "primary", "% de la leche")
-      # c("Lactosa (%)",        "5.78",   "cup-hot",          "primary"),
-      # c("S. No Grasos (%)",   "9.62",   "layers-fill",      "primary"),
-      # c("Sales (%)",          "0.86",   "moisture",         "primary"),
-      # c("Agua Añadida (%)",   "0.00",   "droplet-half",     "success"),
-      # c("Densidad (g/l)",     "34.66",  "speedometer2",     "primary"),
-      # c("P. Congelación (°C)","-0.684", "thermometer-snow", "primary")
+      list("Células somáticas", fmt(q$ccs, 0), "iconos/csc.png",
+           if (!is.na(q$ccs) && q$ccs < 200) "success"
+           else if (!is.na(q$ccs) && q$ccs < 400) "warning" else "danger",
+           ctx("×10³ céls/ml")),
+      list("Grasa", fmt(q$grasa, 2), "iconos/porcentajedegrasa.png",
+           if (!is.na(q$grasa) && q$grasa >= 3.5) "primary" else "warning",
+           ctx("% de la leche")),
+      list("Proteína", fmt(q$prot, 2), "activity",
+           if (!is.na(q$prot) && q$prot >= 3.1) "primary" else "warning",
+           ctx("% de la leche"))
     )
     do.call(tags$div, c(list(class = "kpi-row auto"),
-      lapply(m, \(i) kpi_card(i[1], i[2], i[3], i[4], contexto = i[5]))
+      lapply(m, \(i) kpi_card(i[[1]], i[[2]], i[[3]], i[[4]], contexto = i[[5]]))
     ))
   })
 
   # Traducción de la muestra a lenguaje cotidiano
   output$nota_calidad <- renderUI({
+    q <- cal_ultimo()
+    nota_ccs <- if (is.na(q$ccs)) "Sin dato del último control."
+      else if (q$ccs < 200) "Por debajo de 200 mil. La salud de la ubre está bien."
+      else if (q$ccs < 400) "Entre 200 y 400 mil: vigilar mastitis subclínica y rutina de ordeño."
+      else "Por encima de 400 mil: revisar protocolo de mastitis y descarte de vacas crónicas."
+    nota_grasa <- if (is.na(q$grasa)) "Sin dato del último control."
+      else if (q$grasa >= 3.8) "Buen nivel de grasa. Suele reflejar una ración con suficiente fibra efectiva."
+      else if (q$grasa >= 3.5) "Nivel aceptable de grasa; vigilar la fibra efectiva de la ración."
+      else "Grasa baja: revisar fibra efectiva y posible acidosis ruminal."
+    nota_prot <- if (is.na(q$prot)) "Sin dato del último control."
+      else if (q$prot >= 3.2) "Nivel adecuado. Se relaciona con el balance de energía y proteína de la dieta."
+      else "Proteína baja: revisar el aporte de energía y proteína de la dieta."
     tags$div(class = "notas",
-      tags$div(class = "nota nota-ok",
+      tags$div(class = paste("nota", if (!is.na(q$ccs) && q$ccs < 200) "nota-ok" else "nota-blue"),
         tags$span(class = "nota-ico", bs_icon("shield-check")),
-        tags$div(tags$b("Células somáticas: 167 mil"),
-                 tags$p("Por debajo de 200 mil. La salud de la ubre está bien"))),
+        tags$div(tags$b(sprintf("Células somáticas: %s mil", fmt(q$ccs, 0))),
+                 tags$p(nota_ccs))),
       tags$div(class = "nota nota-blue",
         tags$span(class = "nota-ico", bs_icon("droplet-fill")),
-        tags$div(tags$b("Grasa: 4,34 %"),
-                 tags$p("Buen nivel de grasa. Suele reflejar una ración con suficiente fibra efectiva."))),
+        tags$div(tags$b(sprintf("Grasa: %s %%", fmt(q$grasa, 2))),
+                 tags$p(nota_grasa))),
       tags$div(class = "nota nota-blue",
         tags$span(class = "nota-ico", bs_icon("activity")),
-        tags$div(tags$b("Proteína: 3,42 %"),
-                 tags$p("Nivel adecuado. Se relaciona con el balance de energía y proteína de la dieta."))))
+        tags$div(tags$b(sprintf("Proteína: %s %%", fmt(q$prot, 2))),
+                 tags$p(nota_prot))))
   })
 
   # ── VALUE BOXES – TAB 2 (Reproductivo) ───────────────────
-  # Datos consolidados a Jun-2026 según reporte DairyPlan
-
-  n_vacas_total       <- 240                                       # Total de hembras aptas
-  n_vacas_prenadas    <- 98                                        # Vacas preñadas (40,8%)
-  n_vacas_vacias      <- 142                                       # Vacas vacías (59,2%)
-  pct_hato_prenado    <- 40.8                                      # % Hato preñado (98/240)
-  pct_tasa_celo       <- 32.4                                      # Tasa detección de celos Jun-26
-  pct_tasa_concepcion <- 31.5                                      # Acumulada Jul-2025–Jun-2026 (160/508)
-  pct_tasa_prenez     <- 9.9                                       # Tasa preñez mensual (mes anterior)
-  pct_metritis        <- 3.0                                       # % Problemas reproductivos
-  dias_primer_servicio <- 94                                       # Días en lactación a 1.ª inseminación
-  dias_abiertos        <- 120                                      # Días vacía promedio
-  dias_seca            <- 55                                       # Días secas promedio Jun-26 (N2_dias_seca)
+  # Indicadores calculados por el pipeline (kpis_hato.csv). El segundo
+  # argumento es el respaldo (último informe consolidado) si el pipeline
+  # aún no provee el indicador.
+  .k0 <- load_data()$kpis
+  kv0 <- function(nm, fb) {
+    if (is.null(.k0)) return(fb)
+    v <- kv(.k0, nm)
+    if (is.na(v)) fb else v
+  }
+  n_vacas_total        <- kv0("N_VACAS_TOTAL", 240)        # Total de hembras aptas
+  n_vacas_prenadas     <- kv0("N_GESTANTES", 98)           # Vacas preñadas
+  n_vacas_vacias       <- kv0("N_VACIAS", 142)             # Vacas vacías
+  pct_hato_prenado     <- kv0("PCT_HATO_PRENADO", 40.8)    # % Hato preñado
+  pct_tasa_celo        <- kv0("PCT_TASA_CELO", 32.4)       # Tasa detección de celos (últ. 21 d)
+  pct_tasa_concepcion  <- kv0("PCT_TC_GLOBAL", 31.5)       # Preñeces / servicios totales
+  pct_tasa_prenez      <- kv0("PCT_TASA_PRENEZ", 9.9)      # Tasa celo × tasa concepción
+  pct_metritis         <- kv0("PCT_METRITIS", 3.0)         # Vacas con evento uterino (90 d)
+  dias_primer_servicio <- kv0("DIAS_PRIMER_SERVICIO", 94)  # DEL a 1.ª inseminación
+  dias_abiertos        <- kv0("DIAS_ABIERTOS", 120)        # Parto → concepción (gestantes)
+  dias_seca            <- kv0("DIAS_SECA", 55)             # Días secas promedio (maestro)
   
   output$vb_pg <- renderUI({
     
@@ -1334,7 +1436,9 @@ server <- function(input, output, session) {
              sparkline = spark_svg(serie("B. Vacas producción"), BLUE))
   })
   output$h_recria <- renderUI({
-    kpi_card("Vacas en recría", fmt(141), "iconos/vacas_recria.png", "success",
+    nr <- kv(D()$kpis,"N_VAQUILLAS")
+    if (is.na(nr)) nr <- kv(D()$kpis,"N_RECRIA_TOTAL")
+    kpi_card("Vacas en recría", fmt(nr), "iconos/vacas_recria.png", "success",
              contexto = "vaquillas de reemplazo",
              delta = delta_tag(NA))
   })
@@ -1673,24 +1777,13 @@ server <- function(input, output, session) {
   # ── Tabla interpretación – Reproducción ──────────────────
   output$tbl_interp_repro <- renderUI({
 
-    # ==========================================================
-    # VALORES REPRODUCTIVOS CONSOLIDADOS JUN-2026
-    # ==========================================================
-
-    n_vacas_total    <- 240                                 # Total hembras aptas
-    n_prenadas       <- 98                                  # Vacas preñadas
-    n_vacias         <- 142                                 # Vacas vacías
-
-    pct_hato_prenado <- 40.8                                # % Hato preñado
-    pct_tasa_celo    <- 32.4                                # Tasa detección de celos
-    pct_concepcion   <- 31.5                                # Tasa concepción acumulada
-    pct_prenez       <- 9.9                                 # Tasa preñez mensual (mes anterior)
-    pct_metritis     <- 3.0                                 # Problemas reproductivos
-
-    dias_primer_serv <- 94                                  # Días a 1.ª inseminación
-    dias_abiertos    <- 120                                 # Días abiertos
-    # `dias_seca` se toma de la definición compartida del servidor (Jun-26 = 55)
-    # para que la tarjeta y esta tabla no puedan divergir.
+    # Mismos indicadores compartidos del servidor (kpis del pipeline),
+    # con alias locales para que tarjetas y tabla no puedan divergir.
+    n_prenadas       <- n_vacas_prenadas
+    n_vacias         <- n_vacas_vacias
+    pct_concepcion   <- pct_tasa_concepcion
+    pct_prenez       <- pct_tasa_prenez
+    dias_primer_serv <- dias_primer_servicio
     
     # Calcular porcentaje de vacías
     pct_vacias <- (n_vacias / n_vacas_total) * 100  # 59,2%
@@ -2178,7 +2271,7 @@ server <- function(input, output, session) {
     df <- data.frame(
       x   = rep(.mes_fac, 2),
       y   = c(HIST_SAUS[["L. Prom. gral. (kg/v/d)"]], HIST_SAUS[["M. Prom. prod. (kg/v/d)"]]),
-      cat = rep(c("Prom. general","Prom. producción"), each=13)
+      cat = rep(c("Prom. general","Prom. producción"), each=nrow(HIST_SAUS))
     )
     ggplot(df, aes(x, y, color=cat, group=cat)) +
       geom_line(linewidth=1.2) + geom_point(size=2.5) +
@@ -2194,7 +2287,7 @@ server <- function(input, output, session) {
     df <- data.frame(
       x   = rep(.mes_fac, 3),
       y   = c(HIST_SAUS[["D. Total vacas"]], HIST_SAUS[["B. Vacas producción"]], HIST_SAUS[["C. Vacas seca"]]),
-      cat = rep(c("Total","En producción","En seca"), each=13)
+      cat = rep(c("Total","En producción","En seca"), each=nrow(HIST_SAUS))
     )
     ggplot(df, aes(x, y, color=cat, group=cat)) +
       geom_line(linewidth=1.1) + geom_point(size=2.3) +
@@ -2276,7 +2369,7 @@ server <- function(input, output, session) {
       scale_fill_identity() +
       coord_flip() +
       labs(x=NULL, y="% diferencia vs cuenca  (ajustado por dirección óptima del indicador)",
-           caption="Jun-26 · Cuenca Lechera Lima Norte") +
+           caption=paste0(COMP_PERIODO, " · Cuenca Lechera Lima Norte")) +
       scale_y_continuous(labels=\(x) paste0(x,"%")) +
       gg_base() + theme(panel.grid.major.y=element_blank(),
                         panel.grid.major.x=element_line(color="#E2E8F0", linewidth=.35))

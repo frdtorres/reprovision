@@ -7,3 +7,6 @@
 .Rproj.user/
 .Rapp.history
 tempCodeRunnerFile.R
+
+# Respaldos automáticos del pipeline
+Output/normalized_bkp_*/

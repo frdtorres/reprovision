@@ -65,6 +65,47 @@ La versión pública está disponible en el siguiente enlace:
 
 </div>
 
+## Pipeline de datos (V5)
+
+Desde la versión 5 la aplicación se alimenta directamente de la carpeta
+`Datos/` (hermana de `software/`), que contiene:
+
+- **`Maestro.xlsx`** — maestro SOPL del establo (base principal): hoja
+  `Maestro` (registro por vaca), `Histórico` (controles lecheros y calidad)
+  e `Informe Resumen` (indicadores A–R y comparativo con la cuenca).
+- **Reportes DairyPlan** (complemento): producción de leche, vacas secas,
+  gestantes, inseminadas, mastitis, registros del rebaño por categoría,
+  revisiones veterinarias, vaquillas y test de preñez.
+
+Para regenerar las tablas normalizadas que consume `app.R`:
+
+```bash
+cd software
+Rscript pipeline/run.R                              # usa ../Datos
+REPRO_DATA_DIR="/otra/carpeta" Rscript pipeline/run.R   # otra carpeta de datos
+```
+
+El pipeline (`pipeline/`: `config.R`, `utils.R`, `extract.R`, `transform.R`,
+`validate.R`, `run.R`) autodetecta la fecha de referencia del reporte
+DairyPlan, valida las salidas y respalda la versión anterior antes de
+escribir en `Output/normalized/`:
+
+| Archivo | Contenido |
+|:--|:--|
+| `vacas_maestro.csv` | Tabla maestra de vacas adultas (ordeño + secas) |
+| `recria_maestro.csv` | Recría completa por categoría, con estado reproductivo |
+| `kpis_hato.csv` | Indicadores del hato (productivos, reproductivos y sanitarios) |
+| `metricas_mensuales.csv` | Histórico mensual + proyección de partos y secados |
+| `tc_por_servicio.csv` | Distribución del servicio concepcional |
+| `calidad_leche.csv` | Controles de calidad (grasa, proteína, CSS) |
+| `comparativo.csv` | Establo vs. cuenca (Informe Resumen SOPL) |
+| `historico_sopl.csv` | Ventana móvil de 13 meses de indicadores A–R |
+| `meta.csv` | Fechas de referencia, informe y trazabilidad |
+
+Los reportes mensuales nuevos solo requieren reemplazar los archivos de
+`Datos/` (los patrones de nombre toleran el cambio de mes) y volver a
+ejecutar `Rscript pipeline/run.R`.
+
 ## Flujo conceptual
 
 <div align="center">
