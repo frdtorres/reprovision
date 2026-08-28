@@ -1,0 +1,12 @@
+name: estrella1
+title: estrella1
+username: fredtorres
+account: fredtorres
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 17775747
+bundleId: 12474123
+url: https://fredtorres.shinyapps.io/estrella1/
+version: 1
+asMultiple: FALSE
+asStatic: FALSE

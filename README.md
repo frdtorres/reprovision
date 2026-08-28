@@ -10,7 +10,7 @@
 </p>
 
 <p>
-  <a href="https://fredtorres.shinyapps.io/sausalito3/">
+  <a href="https://fredtorres.shinyapps.io/estrella1/">
     <img src="https://img.shields.io/badge/ABRIR%20APLICACIÓN-2E7D32?style=for-the-badge&amp;logo=r&amp;logoColor=white" alt="Abrir Reprovisión">
   </a>
 </p>
@@ -55,19 +55,18 @@ Convertir registros fragmentados del hato en inteligencia visual accesible, perm
 
 ## Acceso a la aplicación
 
-Versión publicada (despliegue del establo Sausalito, V5):
+Esta versión (**V6**) corresponde al establo **LA ESTRELLA DE DON MANUEL**:
 
 <div align="center">
 
-### [fredtorres.shinyapps.io/sausalito3](https://fredtorres.shinyapps.io/sausalito3/)
+### [fredtorres.shinyapps.io/estrella1](https://fredtorres.shinyapps.io/estrella1/)
 
 <sub>La disponibilidad puede depender del servicio de alojamiento de shinyapps.io.</sub>
 
 </div>
 
-> [!NOTE]
-> Esta versión (**V6**) está configurada para el establo **LA ESTRELLA DE DON MANUEL**
-> y todavía no tiene despliegue público propio.
+El despliegue del establo Sausalito (V5) sigue disponible en
+[fredtorres.shinyapps.io/sausalito3](https://fredtorres.shinyapps.io/sausalito3/).
 
 ## Pipeline de datos (V6)
 
